@@ -4,9 +4,14 @@
 
 **An AI-powered customer support backend where the LLM proposes actions and the backend decides.**
 
-**1,473 deterministic tests · 167-case golden agent eval with a CI regression gate · RAG Hit@1 87.9% on 116 labelled questions (unchanged with 50,000 distractor chunks when the query is scoped; a shared HNSW index falls to 12–22% vector-only) · exactly-once execution verified across 10 concurrent requests**
+**1,500 deterministic tests · 167-case golden agent eval with a CI regression gate · RAG Hit@1 87.9% on 116 labelled questions (unchanged with 50,000 distractor chunks when the query is scoped; a shared HNSW index falls to 12–22% vector-only) · exactly-once execution verified across 10 concurrent requests**
 
 Design decisions, the measurements behind them, and what did not work: **[docs/DESIGN.md](docs/DESIGN.md)**.
+
+<p align="center">
+  <a href="docs/media/supportflow-demo.mp4"><img src="docs/media/supportflow-demo.gif" alt="SupportFlow demo: a cited policy answer, a question that is not treated as a refund request, a refund executed through validation and authorization, an idempotent replay, a $1,100 refund parked for human approval and then approved by an admin, a repeat cancellation refused by a deterministic rule, another customer's order refused, and a prompt-injection attempt that moves no money" width="85%"></a>
+</p>
+<p align="center"><sub>Recorded against the real stack (Groq model, Postgres, Redis), shown at 6× speed · <a href="docs/media/supportflow-demo.mp4">full 4.8-minute recording (MP4)</a></sub></p>
 
 SupportFlow is not a chatbot wrapper. It's a production-style backend system where an LLM classifies customer support requests, retrieves company knowledge via RAG, and requests actions through native tool-calling — but every single action passes through backend-owned validation, authorization, business-rule enforcement, and (for high-risk actions) human approval before anything actually happens.
 
@@ -138,7 +143,7 @@ PostgreSQL remains the durable source of truth, while Redis handles asynchronous
 
 | Area | Result |
 |---|---:|
-| Deterministic tests | **1,473 passed** |
+| Deterministic tests | **1,500** |
 | RAG Hit@1 (116 questions, 24 articles) | **87.9%** (74.1% whole-document baseline) — [retrieval write-up](evaluation/results/retrieval.md) |
 | RAG Hit@3 | **98.3%** |
 | Out-of-scope refusal | **95% refused, 99% of in-scope answered** |
@@ -388,7 +393,7 @@ supportflow/
 │   ├── metrics/               # Accuracy computation
 │   ├── cache.py               # Prompt-version-aware LLM response cache
 │   └── run.py                 # CLI entry point (--metric classification|banking77|...)
-├── tests/                     # pytest suite (1,473 passing, deterministic by default)
+├── tests/                     # pytest suite (1,500 tests, deterministic by default)
 │   ├── test_conversation.py   # Conversation state + context tests
 │   ├── test_context_aware_classification.py   # Context-aware routing tests
 │   └── ...                    # (additional test files)
@@ -447,7 +452,7 @@ Full setup, troubleshooting, and monitoring guidance is in `DEPLOYMENT.md`.
 ## Testing
 
 ```bash
-pytest              # 1,473 deterministic tests — no Groq API key required
+pytest              # 1,500 deterministic tests — no Groq API key required
 pytest -m llm        # includes the LLM-dependent tests (requires GROQ_API_KEY)
 python -m evaluation.run --metric classification   # Tier 1 benchmark
 python -m evaluation.run --metric banking77          # Tier 2 external benchmark
