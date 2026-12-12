@@ -3,6 +3,20 @@ import { useState, useCallback, useEffect, useRef } from 'react'
 // Same-origin in the demo Space (VITE_API_URL=''), the Compose port locally.
 const API = import.meta.env.VITE_API_URL ?? 'http://localhost:8001'
 
+// FastAPI errors carry `detail` as a string, a list (validation) or an object
+// (our 429s: {error, scope, retry_after_seconds}). Turn any of them into text.
+const errorText = (d, fallback) => {
+  const detail = d?.detail
+  if (!detail) return fallback
+  if (typeof detail === 'string') return detail
+  if (detail.error === 'rate_limited') {
+    const wait = detail.retry_after_seconds
+    return `Busy right now (free-tier rate limit). Please try again${wait ? ` in ${wait}s` : ' shortly'}.`
+  }
+  if (Array.isArray(detail)) return detail.map(e => e.msg || String(e)).join('; ')
+  return detail.message || fallback
+}
+
 // The visitor's sandbox survives a page refresh for this tab only.
 const SANDBOX_KEY = 'supportflow.sandbox'
 const loadSandbox = () => {
@@ -166,7 +180,7 @@ const LoginScreen = ({ onLogin, onDemo }) => {
       const res = await fetch(`${API}/demo/start`, { method: 'POST' })
       if (!res.ok) {
         const d = await res.json().catch(() => ({}))
-        throw new Error(d.detail || `Could not start the demo (${res.status})`)
+        throw new Error(errorText(d, `Could not start the demo (${res.status})`))
       }
       onDemo(await res.json())
     } catch (err) {
@@ -188,7 +202,7 @@ const LoginScreen = ({ onLogin, onDemo }) => {
       })
       if (!res.ok) {
         const d = await res.json().catch(() => ({}))
-        throw new Error(d.detail || 'Invalid credentials')
+        throw new Error(errorText(d, 'Invalid credentials'))
       }
       const data = await res.json()
       onLogin(data.access_token)
@@ -409,7 +423,7 @@ const SupportView = ({ token, onLogout, sandbox }) => {
       if (res.status === 401) { onLogout(); return }
       if (!res.ok) {
         const d = await res.json().catch(() => ({}))
-        throw new Error(d.detail || `Request failed (${res.status})`)
+        throw new Error(errorText(d, `Request failed (${res.status})`))
       }
       const data = await res.json()
       setResponse(data)
@@ -682,7 +696,7 @@ const TicketsView = ({ token, onLogout }) => {
       if (res.status === 401) { onLogout(); return }
       if (!res.ok) {
         const d = await res.json().catch(() => ({}))
-        throw new Error(d.detail || `Submission failed (${res.status})`)
+        throw new Error(errorText(d, `Submission failed (${res.status})`))
       }
       const ticket = await res.json()
       setTicketResult(ticket)
@@ -834,7 +848,7 @@ const ApprovalsView = ({ token, onLogout }) => {
       if (res.status === 403) { setCanAccess(false); return }
       if (!res.ok) {
         const d = await res.json().catch(() => ({}))
-        throw new Error(d.detail || `Failed to fetch (${res.status})`)
+        throw new Error(errorText(d, `Failed to fetch (${res.status})`))
       }
       setApprovals(await res.json())
       setCanAccess(true)
@@ -858,7 +872,7 @@ const ApprovalsView = ({ token, onLogout }) => {
       })
       if (res.status === 401) { onLogout(); return }
       if (res.status === 409) { setError('Already resolved. Refreshing…'); setTimeout(fetchApprovals, 1500); return }
-      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || `Approve failed (${res.status})`) }
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(errorText(d, `Approve failed (${res.status})`)) }
       await fetchApprovals()
     } catch (err) {
       setError(err.message)
@@ -878,7 +892,7 @@ const ApprovalsView = ({ token, onLogout }) => {
       })
       if (res.status === 401) { onLogout(); return }
       if (res.status === 409) { setError('Already resolved. Refreshing…'); setTimeout(fetchApprovals, 1500); return }
-      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.detail || `Reject failed (${res.status})`) }
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(errorText(d, `Reject failed (${res.status})`)) }
       setRejectModal(null)
       setRejectReason('')
       await fetchApprovals()

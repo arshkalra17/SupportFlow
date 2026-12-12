@@ -4,7 +4,7 @@
     docker compose exec -T api python - < scripts/seed_demo.py   # the image has no scripts/ folder
 
 Uses DATABASE_URL (from the environment or .env). Two customers are created so
-that cross-customer access can be tried; orders mirror the test fixtures:
+that cross-customer access can be tried, plus an admin for the approval queue; orders mirror the test fixtures:
 
     1001  alice  SHIPPED      $150.00
     1002  alice  DELIVERED    $250.00
@@ -39,6 +39,11 @@ from app.models import (
 CUSTOMERS = {
     "alice@example.com": "alice-demo-pass",
     "bob@example.com": "bob-demo-pass",
+}
+
+# Decides the approval queue (refunds over $1,000). Owns no orders.
+ADMINS = {
+    "admin@example.com": "admin-demo-pass",
 }
 
 ORDERS = [
@@ -90,8 +95,15 @@ def main() -> None:
             order.status = status
             order.total = total
             order.items = [{"sku": sku, "quantity": qty, "price": price} for sku, qty, price in lines]
+        for email, password in ADMINS.items():
+            admin = db.query(Customer).filter_by(email=email).first()
+            if admin is None:
+                admin = Customer(email=email, password_hash=hash_password(password))
+                db.add(admin)
+            admin.password_hash = hash_password(password)
+            admin.is_admin = 1
         db.commit()
-        print(f"Seeded {len(CUSTOMERS)} customers and {len(ORDERS)} orders.")
+        print(f"Seeded {len(CUSTOMERS)} customers, {len(ADMINS)} admin and {len(ORDERS)} orders.")
         print("Log in with the emails and passwords listed in this script's CUSTOMERS dict.")
     finally:
         db.close()

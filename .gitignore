@@ -36,3 +36,6 @@ evaluation/results/golden_progress*.jsonl
 
 # Eval run logs
 *.log
+
+# local demo recordings
+demo_video/
