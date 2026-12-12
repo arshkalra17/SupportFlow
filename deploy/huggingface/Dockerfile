@@ -5,7 +5,9 @@
 # inside the container, so a restart resets the demo. The production layout
 # (separate services) stays in the repository's Dockerfile and docker-compose.yml.
 #
-# Built by scripts/deploy_hf_space.sh, which copies this file to the Space root.
+# Used two ways (build context = repository root):
+#   Google Cloud Run: point the build at deploy/huggingface/Dockerfile (Cloud Run sets PORT)
+#   Hugging Face Space: scripts/deploy_hf_space.sh copies it to the Space root (PORT 7860)
 
 # ── 1. frontend ───────────────────────────────────────────────────────
 FROM node:22-slim AS frontend
@@ -70,7 +72,7 @@ ENV DEMO_MODE=1 \
 
 EXPOSE 7860
 HEALTHCHECK --interval=30s --timeout=5s --start-period=120s \
-    CMD curl -fs http://127.0.0.1:7860/health/live || exit 1
+    CMD curl -fs "http://127.0.0.1:${PORT:-7860}/health/live" || exit 1
 
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["bash", "/app/start.sh"]

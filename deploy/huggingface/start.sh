@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start the whole SupportFlow demo inside one container:
-#   PostgreSQL (localhost only) → Redis (localhost only) → migrate → worker → API on :7860
-# Only port 7860 is exposed by the Space. State is not persisted: a restart is a reset.
+#   PostgreSQL (localhost only) → Redis (localhost only) → migrate → worker → API on $PORT
+# PORT is set by Cloud Run (8080); a Hugging Face Space uses the default 7860.
+# Only that port is exposed. State is not persisted: a restart is a reset.
 set -euo pipefail
 
 log() { echo "[start] $*"; }
@@ -56,6 +57,7 @@ python -m app.migrate
 ) &
 
 # ── API + frontend ────────────────────────────────────────────────────
-log "Starting API on :7860"
-exec uvicorn app.main:app --host 0.0.0.0 --port 7860 \
+PORT="${PORT:-7860}"
+log "Starting API on :$PORT"
+exec uvicorn app.main:app --host 0.0.0.0 --port "$PORT" \
   --proxy-headers --forwarded-allow-ips='*' --timeout-graceful-shutdown 10
