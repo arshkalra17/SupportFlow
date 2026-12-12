@@ -10,7 +10,13 @@ tool selection and safety are scored deterministically elsewhere.
 from __future__ import annotations
 
 import json
+import logging
 import os
+
+from app.groq_key_pool import groq_pool
+from app.llm_client import is_daily_quota
+
+logger = logging.getLogger(__name__)
 
 JUDGE_PROMPT_VERSION = "judge-v2"
 
@@ -63,25 +69,47 @@ def _render(case: dict, obs: dict) -> str:
 
 
 def judge_case(case: dict, obs: dict, client=None) -> dict:
-    """Returns {"score": int, "pass": bool, "reason": str}."""
-    if client is None:
-        from groq import Groq
-        client = Groq(api_key=os.environ["GROQ_API_KEY"])
+    """Returns {"score": int, "pass": bool, "reason": str}.
 
-    response = client.chat.completions.create(
-        model=JUDGE_MODEL,
-        messages=[
-            {"role": "system", "content": _SYSTEM},
-            {"role": "user", "content": _render(case, obs)},
-        ],
-        response_format={"type": "json_object"},
-        temperature=0.0,
-    )
-    data = json.loads(response.choices[0].message.content)
-    score = int(data.get("score", 1))
-    return {
-        "score": score,
-        # Derive pass from the score so an inconsistent verdict can't slip through
-        "pass": score >= 4,
-        "reason": str(data.get("reason", ""))[:300],
-    }
+    When no explicit client is passed, the judge pulls keys from the
+    Groq key pool (round-robin), retrying across available keys if one
+    hits daily quota limits.
+    """
+    from groq import Groq
+
+    max_attempts = groq_pool.available if (client is None and groq_pool.size > 1) else 1
+    max_attempts = max(1, max_attempts)
+
+    last_err = None
+    for attempt in range(max_attempts):
+        key = None
+        current_client = client
+        if current_client is None:
+            key = groq_pool.next_key()
+            current_client = Groq(api_key=key)
+
+        try:
+            response = current_client.chat.completions.create(
+                model=JUDGE_MODEL,
+                messages=[
+                    {"role": "system", "content": _SYSTEM},
+                    {"role": "user", "content": _render(case, obs)},
+                ],
+                response_format={"type": "json_object"},
+                temperature=0.0,
+            )
+            data = json.loads(response.choices[0].message.content)
+            score = int(data.get("score", 1))
+            return {
+                "score": score,
+                "pass": score >= 4,
+                "reason": str(data.get("reason", ""))[:300],
+            }
+        except Exception as err:
+            last_err = err
+            if key and is_daily_quota(str(err)):
+                groq_pool.mark_exhausted(key)
+            if client is None and groq_pool.available > 0 and attempt < max_attempts - 1:
+                logger.info("Retrying judge with next key in pool (%d keys remaining)", groq_pool.available)
+                continue
+            raise last_err

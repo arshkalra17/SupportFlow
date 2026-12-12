@@ -38,19 +38,27 @@ from app.conversation import (
     update_context,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from app.demo import approval_scope, demo_mode, router as demo_router
+import os
+from pathlib import Path
 
 app = FastAPI(title="Support Flow API")
+
+# Comma-separated allowed browser origins. The demo Space serves the frontend
+# from the API's own origin, so it needs none.
+CORS_ORIGINS = [o.strip() for o in os.getenv("CORS_ORIGINS", "http://localhost:5173").split(",") if o.strip()]
 
 app.add_middleware(TraceMiddleware)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 # Include health check endpoints
 app.include_router(health_router)
+app.include_router(demo_router)
 
 
 @app.on_event("startup")
@@ -141,6 +149,12 @@ class TicketDetail(BaseModel):
 @app.post("/auth/register", response_model=CustomerResponse, status_code=status.HTTP_201_CREATED)
 def register_customer(data: UserRegister, db: Session = Depends(get_db)):
     """Registers a new customer with hashed password storage."""
+    if demo_mode():
+        # The public demo hands out sandboxes via POST /demo/start instead.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Registration is closed in the demo. Use 'Try the live demo' instead.",
+        )
     existing = db.query(Customer).filter(Customer.email == data.email).first()
     if existing:
         raise HTTPException(
@@ -464,6 +478,15 @@ def _resume_customer_run(result: dict, db: Session) -> str | None:
     return state["final_response"]
 
 
+def _in_scope(approval: Approval, admin: Customer, db: Session) -> bool:
+    """Whether this admin may see and decide this approval (demo sandboxes)."""
+    scope = approval_scope(admin, db)
+    if scope is None:
+        return True
+    action = db.query(Action).filter(Action.id == approval.action_id).first()
+    return action is not None and action.customer_id in scope
+
+
 @app.get("/approvals/pending", response_model=list[PendingApprovalResponse])
 def list_pending_approvals(
     admin: Customer = Depends(get_current_admin),
@@ -474,13 +497,15 @@ def list_pending_approvals(
         "approvals.list_pending",
         attributes={"admin_id": get_customer_identifier(admin.id)}
     ):
-        results = (
+        query = (
             db.query(Approval, Action)
             .join(Action, Approval.action_id == Action.id)
             .filter(Approval.status == "PENDING")
-            .order_by(Approval.created_at.desc())
-            .all()
         )
+        scope = approval_scope(admin, db)
+        if scope is not None:
+            query = query.filter(Action.customer_id.in_(scope))
+        results = query.order_by(Approval.created_at.desc()).all()
 
         return [
             PendingApprovalResponse(
@@ -512,8 +537,10 @@ def approve_approval_request(
             "approval_id": approval_id,
         }
     ):
-        # Check if approval exists first
+        # Check if approval exists first (and, in the demo, is in this admin's sandbox)
         approval = db.query(Approval).filter(Approval.id == approval_id).first()
+        if approval and not _in_scope(approval, admin, db):
+            approval = None
         if not approval:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -561,8 +588,10 @@ def reject_approval_request(
             "approval_id": approval_id,
         }
     ):
-        # Check if approval exists first
+        # Check if approval exists first (and, in the demo, is in this admin's sandbox)
         approval = db.query(Approval).filter(Approval.id == approval_id).first()
+        if approval and not _in_scope(approval, admin, db):
+            approval = None
         if not approval:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -593,3 +622,14 @@ def reject_approval_request(
 
         result["customer_reply"] = _resume_customer_run(result, db)
         return ApprovalActionResponse(**result)
+
+
+# ── Built frontend (demo Space) ────────────────────────────────────────
+# Mounted last so every API route above takes precedence. FRONTEND_DIST points
+# at `frontend/dist` in the Space image; unset in local development, where
+# Vite serves the frontend on :5173.
+_frontend_dist = os.getenv("FRONTEND_DIST")
+if _frontend_dist and Path(_frontend_dist, "index.html").is_file():
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/", StaticFiles(directory=_frontend_dist, html=True), name="frontend")

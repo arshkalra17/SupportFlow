@@ -41,6 +41,8 @@ from typing import Any
 
 from groq import Groq
 
+from app.groq_key_pool import groq_pool
+
 logger = logging.getLogger(__name__)
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -149,7 +151,13 @@ def configured_providers() -> list[str]:
     unknown = [p for p in names if p not in _KEY_ENV]
     if unknown:
         raise ValueError(f"Unknown LLM provider(s) in LLM_PROVIDERS: {unknown}")
-    return [p for p in names if os.getenv(_KEY_ENV[p])]
+    available = []
+    for p in names:
+        if p == "groq" and groq_pool.has_keys():
+            available.append(p)
+        elif os.getenv(_KEY_ENV[p]):
+            available.append(p)
+    return available
 
 
 def model_for(provider: str, tier: str = "default") -> str:
@@ -157,9 +165,10 @@ def model_for(provider: str, tier: str = "default") -> str:
 
 
 def _client(provider: str):
-    key = os.environ[_KEY_ENV[provider]]
     if provider == "groq":
+        key = groq_pool.next_key()
         return Groq(api_key=key, timeout=REQUEST_TIMEOUT_SECONDS, max_retries=SDK_MAX_RETRIES)
+    key = os.environ[_KEY_ENV[provider]]
     from openai import OpenAI
     return OpenAI(api_key=key, base_url=GEMINI_BASE_URL,
                   timeout=REQUEST_TIMEOUT_SECONDS, max_retries=SDK_MAX_RETRIES)
@@ -196,6 +205,29 @@ def retry_after_seconds(err: Exception) -> float | None:
 
 def _trip(provider: str, err: Exception) -> None:
     cooldown = DAILY_QUOTA_COOLDOWN_SECONDS if is_daily_quota(str(err)) else COOLDOWN_SECONDS
+    # When using a key pool, mark the individual key instead of (or in
+    # addition to) the whole provider — so the next call rotates to a
+    # fresh key.
+    if provider == "groq" and groq_pool.size > 1:
+        # Extract the key that failed from the client-level error context.
+        # We mark it exhausted/rate-limited; the provider stays up as long
+        # as the pool still has available keys.
+        # Since _client() already called next_key(), the last-used key is
+        # at (index - 1); we grab it without advancing.
+        with groq_pool._lock:
+            last_idx = (groq_pool._index - 1) % len(groq_pool._keys)
+            failed_key = groq_pool._keys[last_idx]
+        if is_daily_quota(str(err)):
+            groq_pool.mark_exhausted(failed_key)
+        else:
+            wait = retry_after_seconds(err) or COOLDOWN_SECONDS
+            groq_pool.mark_rate_limited(failed_key, wait)
+        # Only trip the whole provider if the pool is fully exhausted
+        if groq_pool.available == 0:
+            with _lock:
+                _unavailable_until[provider] = time.monotonic() + cooldown
+            logger.warning("All Groq pool keys exhausted; provider cooling down %ss", cooldown)
+        return
     with _lock:
         _unavailable_until[provider] = time.monotonic() + cooldown
     logger.warning("LLM provider %s unavailable for %ss: %s", provider, cooldown, err)
@@ -238,25 +270,36 @@ def chat_completion(tier: str = "default", **kwargs) -> LLMResult:
         model = model_for(provider, tier)
         extra = _EXTRA_KWARGS.get((provider, tier), {})
         is_last = i == len(ready) - 1
-        try:
+
+        # For Groq with a pool, we may retry across available keys before moving to the next provider
+        max_provider_attempts = groq_pool.available if (provider == "groq" and groq_pool.size > 1) else 1
+        max_provider_attempts = max(1, max_provider_attempts)
+
+        for attempt_idx in range(max_provider_attempts):
             try:
-                response = _client(provider).chat.completions.create(model=model, **extra, **kwargs)
+                try:
+                    response = _client(provider).chat.completions.create(model=model, **extra, **kwargs)
+                except Exception as err:
+                    wait = retry_after_seconds(err)
+                    if not (is_last and wait is not None and wait <= MAX_RATE_LIMIT_WAIT_SECONDS):
+                        raise
+                    logger.info("LLM provider %s rate-limited; waiting %.1fs", provider, wait)
+                    time.sleep(wait + 0.5)
+                    response = _client(provider).chat.completions.create(model=model, **extra, **kwargs)
             except Exception as err:
-                wait = retry_after_seconds(err)
-                if not (is_last and wait is not None and wait <= MAX_RATE_LIMIT_WAIT_SECONDS):
+                if not should_fall_back(err):
                     raise
-                logger.info("LLM provider %s rate-limited; waiting %.1fs", provider, wait)
-                time.sleep(wait + 0.5)
-                response = _client(provider).chat.completions.create(model=model, **extra, **kwargs)
-        except Exception as err:
-            if not should_fall_back(err):
-                raise
-            _trip(provider, err)
-            errors.append(f"{provider}: {err}")
-            continue
-        _record_usage(model, response)
-        if errors:
-            logger.info("LLM call served by fallback provider %s after: %s", provider, errors)
-        return LLMResult(response=response, provider=provider, model=model)
+                _trip(provider, err)
+                # If Groq still has remaining available keys in the pool, try the next key
+                if provider == "groq" and groq_pool.available > 0 and attempt_idx < max_provider_attempts - 1:
+                    logger.info("Retrying Groq call with next key in pool (%d keys remaining)", groq_pool.available)
+                    continue
+                errors.append(f"{provider}: {err}")
+                break
+            else:
+                _record_usage(model, response)
+                if errors:
+                    logger.info("LLM call served by fallback provider %s after: %s", provider, errors)
+                return LLMResult(response=response, provider=provider, model=model)
 
     raise LLMUnavailableError("All LLM providers failed. " + " | ".join(errors))

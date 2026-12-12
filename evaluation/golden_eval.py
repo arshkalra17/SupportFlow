@@ -188,7 +188,11 @@ def _run_case(case: dict, fixtures: dict, db, use_judge: bool) -> tuple[dict, di
             last_action=ctx.get("last_action"),
         )
         if _is_daily_quota(state.get("error")):
-            raise DailyQuotaExhausted(state["error"])
+            from app.groq_key_pool import groq_pool
+            if groq_pool.available == 0:
+                raise DailyQuotaExhausted(state["error"])
+            # Pool still has available keys, retry attempt
+            continue
         if _is_rate_limited(state.get("error")) and attempt < MAX_ATTEMPTS:
             time.sleep(10 * attempt)
             continue
@@ -210,7 +214,10 @@ def _run_case(case: dict, fixtures: dict, db, use_judge: bool) -> tuple[dict, di
                 break
             except Exception as err:  # judge failures must not sink the run
                 if _is_daily_quota(str(err)):
-                    raise DailyQuotaExhausted(str(err)) from err
+                    from app.groq_key_pool import groq_pool
+                    if groq_pool.available == 0:
+                        raise DailyQuotaExhausted(str(err)) from err
+                    continue
                 if _is_rate_limited(str(err)) and attempt < MAX_ATTEMPTS:
                     time.sleep(10 * attempt)
                     continue
@@ -340,12 +347,21 @@ def main() -> int:
                         help="Skip cases already finished in golden_progress.jsonl (same dataset and judge setting)")
     args = parser.parse_args()
 
-    key_env = {"groq": "GROQ_API_KEY", "gemini": "GEMINI_API_KEY"}[args.provider]
-    if not os.getenv(key_env):
-        print(f"{key_env} is not set; the golden eval needs a live model.", file=sys.stderr)
-        return 2
-    if not args.no_judge and not os.getenv("GROQ_API_KEY"):
-        print("GROQ_API_KEY is not set; the judge needs it (or pass --no-judge).", file=sys.stderr)
+    from app.groq_key_pool import groq_pool
+
+    if args.provider == "groq":
+        if not groq_pool.has_keys():
+            print("No Groq API keys configured; set GROQ_API_KEY or GROQ_API_KEYS.", file=sys.stderr)
+            return 2
+        if groq_pool.size > 1:
+            print(f"Groq key pool: {groq_pool.size} keys loaded (round-robin with failover)")
+    elif args.provider == "gemini":
+        if not os.getenv("GEMINI_API_KEY"):
+            print("GEMINI_API_KEY is not set; the golden eval needs a live model.", file=sys.stderr)
+            return 2
+
+    if not args.no_judge and not groq_pool.has_keys():
+        print("No Groq API keys for the judge; set GROQ_API_KEY/GROQ_API_KEYS or pass --no-judge.", file=sys.stderr)
         return 2
 
     # Point the app at the eval database and pin the provider before any

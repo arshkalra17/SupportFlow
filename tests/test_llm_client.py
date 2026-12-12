@@ -23,6 +23,7 @@ class FakeAPIError(Exception):
 def both_providers(monkeypatch):
     monkeypatch.setenv("LLM_PROVIDERS", "groq,gemini")
     monkeypatch.setenv("GROQ_API_KEY", "groq-test")
+    monkeypatch.delenv("GROQ_API_KEYS", raising=False)
     monkeypatch.setenv("GEMINI_API_KEY", "gemini-test")
     llm_client.reset_circuit_breakers()
     yield
