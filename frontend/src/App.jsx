@@ -566,7 +566,7 @@ const SupportView = ({ token, onLogout, sandbox }) => {
                         </p>
                       )}
                       {!tool.tool_result?.guard && tool.tool_result?.error && (
-                        <p className="mb-2 text-xs font-medium text-red-700 bg-red-50 rounded-md px-2 py-1">
+                        <p className="mb-2 text-xs font-medium text-rose-700 bg-rose-50 rounded-md px-2 py-1">
                           Refused by the backend: {String(tool.tool_result.error)}
                         </p>
                       )}
