@@ -1,6 +1,6 @@
 # SupportFlow
 
-[![CI](https://github.com/arshkalra17/SupportFlow---AI-Ticket-Automation/actions/workflows/ci.yml/badge.svg)](https://github.com/arshkalra17/SupportFlow---AI-Ticket-Automation/actions/workflows/ci.yml)
+[![CI](https://github.com/arshkalra17/SupportFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/arshkalra17/SupportFlow/actions/workflows/ci.yml)
 
 **An AI-powered customer support backend where the LLM proposes actions and the backend decides.**
 
