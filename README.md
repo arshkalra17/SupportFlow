@@ -9,9 +9,9 @@
 Design decisions, the measurements behind them, and what did not work: **[docs/DESIGN.md](docs/DESIGN.md)**.
 
 <p align="center">
-  <a href="docs/media/supportflow-demo.mp4"><img src="docs/media/supportflow-demo.gif" alt="SupportFlow demo: a cited policy answer, a question that is not treated as a refund request, a refund executed through validation and authorization, an idempotent replay, a $1,100 refund parked for human approval and then approved by an admin, a repeat cancellation refused by a deterministic rule, another customer's order refused, and a prompt-injection attempt that moves no money" width="85%"></a>
+  <a href="docs/media/supportflow-promo.mp4"><img src="docs/media/supportflow-promo.gif" alt="SupportFlow in 67 seconds: the model proposes and the backend decides. A policy question is answered with cited sources; a question about a refund changes nothing; a $50 refund runs automatically; a $1,100 refund is parked until an admin approves it and the paused run resumes; another customer's order is refused; a prompt-injected $5,000 refund is rejected by the backend; the same request sent twice runs once" width="440"></a>
 </p>
-<p align="center"><sub>Recorded against the real stack (Groq model, Postgres, Redis), shown at 6× speed · <a href="docs/media/supportflow-demo.mp4">full 4.8-minute recording (MP4)</a></sub></p>
+<p align="center"><sub>Real footage from the running stack (Groq model, Postgres, Redis); the code cards quote the backend's actual rules · <a href="docs/media/supportflow-promo.mp4">MP4</a> · <a href="docs/media/supportflow-demo.mp4">full 4.8-minute walkthrough</a></sub></p>
 
 SupportFlow is not a chatbot wrapper. It's a production-style backend system where an LLM classifies customer support requests, retrieves company knowledge via RAG, and requests actions through native tool-calling — but every single action passes through backend-owned validation, authorization, business-rule enforcement, and (for high-risk actions) human approval before anything actually happens.
 
