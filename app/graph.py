@@ -296,8 +296,10 @@ def tool_execution_node(state: SupportFlowState) -> dict:
                 "- For any question about company rules (time windows, fees, eligibility, how "
                 "something works) call search_policy and answer only from the sections it "
                 "returns; never state policy from memory. If it finds nothing, reply: "
-                f"\"{POLICY_NOT_FOUND_MESSAGE}\" and offer a human agent. A question about one "
-                "order can need both: order tools for its data, search_policy for the rule.\n"
+                f"\"{POLICY_NOT_FOUND_MESSAGE}\" and offer a human agent.\n"
+                "- If the customer names an order number, look that order up (get_order_details) "
+                "before answering, even when the question is about a policy: the answer must fit "
+                "that order's actual status and items. Then use search_policy for the rule.\n"
                 "- Politely decline requests unrelated to shopping with SupportFlow.\n"
             )
         else:
