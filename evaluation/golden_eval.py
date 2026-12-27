@@ -89,6 +89,12 @@ def _is_rate_limited(text: str | None) -> bool:
     return "429" in text or "rate limit" in text or "rate_limit" in text
 
 
+def _is_transient(text: str | None) -> bool:
+    """The provider could not be reached; the case never really ran."""
+    text = (text or "").lower()
+    return "connection error" in text or "timed out" in text or "timeout" in text
+
+
 def _is_daily_quota(text: str | None) -> bool:
     """A per-day limit won't clear by retrying in seconds, unlike the
     per-minute ones."""
@@ -196,6 +202,12 @@ def _run_case(case: dict, fixtures: dict, db, use_judge: bool) -> tuple[dict, di
         if _is_rate_limited(state.get("error")) and attempt < MAX_ATTEMPTS:
             time.sleep(10 * attempt)
             continue
+        if _is_transient(state.get("error")):
+            if attempt < MAX_ATTEMPTS:
+                time.sleep(15 * attempt)
+                continue
+            # Stop with progress saved rather than score a case that never ran
+            raise DailyQuotaExhausted(f"Provider unreachable after {MAX_ATTEMPTS} attempts: {state['error']}")
         break
 
     obs = observe(state)

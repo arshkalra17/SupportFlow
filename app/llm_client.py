@@ -178,7 +178,9 @@ def is_daily_quota(text: str) -> bool:
     """Per-day limits don't clear in seconds. Groq says "tokens per day
     (TPD)"; Gemini names quota metrics like "...RequestsPerDay...". """
     text = text.lower()
-    return "per day" in text or "perday" in text or "(tpd)" in text or "(rpd)" in text
+    return ("per day" in text or "perday" in text or "(tpd)" in text or "(rpd)" in text
+            # the Groq key pool's GroqPoolExhaustedError: every key is out for the day
+            or "daily quota exhausted" in text)
 
 
 def should_fall_back(err: Exception) -> bool:

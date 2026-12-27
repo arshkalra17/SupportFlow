@@ -189,3 +189,13 @@ def test_usage_is_accumulated_per_model():
     assert llm_client.get_usage() == {
         "openai/gpt-oss-120b": {"calls": 2, "prompt_tokens": 200, "completion_tokens": 40}
     }
+
+
+def test_key_pool_exhaustion_counts_as_daily_quota():
+    """The pool's own message must stop an eval run, not be scored as an answer."""
+    from app.llm_client import is_daily_quota
+    msg = ("Classification failed: LLM API request failed: All 4 Groq API key(s) are on "
+           "cooldown (daily quota exhausted). Add more keys to GROQ_API_KEYS or wait.")
+    assert is_daily_quota(msg)
+    assert is_daily_quota("Rate limit reached for model: tokens per day (TPD): Limit 200000")
+    assert not is_daily_quota("Rate limit reached: tokens per minute (TPM): Limit 8000")
